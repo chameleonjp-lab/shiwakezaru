@@ -1568,6 +1568,19 @@
         }
       }
 
+      function readBestForUpdate() {
+        try {
+          const raw = window.localStorage.getItem(BEST_KEY);
+          if (raw === null) return { best: null };
+          const best = Number(raw);
+          if (!Number.isFinite(best) || String(best) !== raw) return null;
+          return { best };
+        } catch (_) {
+          // A failed or unrecognized read is not an empty record.
+          return null;
+        }
+      }
+
       function safeSetItem(key, value) {
         try {
           window.localStorage.setItem(key, value);
@@ -2110,7 +2123,7 @@
         activeItems = [];
 
         if (retired) {
-          if (safeGetItem(BEST_KEY) === null) safeSetItem(RETIRED_KEY, "1");
+          if (readBestForUpdate()?.best === null) safeSetItem(RETIRED_KEY, "1");
         } else {
           saveBestIfNeeded(state.finalScore);
         }
@@ -2135,15 +2148,12 @@
       }
 
       function saveBestIfNeeded(score) {
-        const raw = safeGetItem(BEST_KEY);
-        const oldBest = raw === null ? null : Number(raw);
-        const hasOldBest = Number.isFinite(oldBest);
-        if (!hasOldBest || score > oldBest) {
-          safeSetItem(BEST_KEY, String(score));
+        state.bestUpdated = false;
+        const record = readBestForUpdate();
+        if (!record || !Number.isFinite(score) || (record.best !== null && score <= record.best)) return;
+        if (safeSetItem(BEST_KEY, String(score))) {
           safeRemoveItem(RETIRED_KEY);
           state.bestUpdated = true;
-        } else {
-          state.bestUpdated = false;
         }
       }
 
