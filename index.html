@@ -2269,9 +2269,12 @@
         rankingStatusKey = "rankingLoading";
         el.rankingStatus.textContent = t(rankingStatusKey);
 
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8000);
         try {
           const response = await fetch(`${SUPABASE_URL.replace(/\/$/, "")}/rest/v1/rpc/get_best_score_ranking`, {
             method: "POST",
+            signal: controller.signal,
             headers: {
               "Content-Type": "application/json",
               "apikey": SUPABASE_PUBLISHABLE_KEY,
@@ -2291,6 +2294,7 @@
           if (requestId !== rankingRequestId) return;
           renderRankingStatus("rankingFailed");
         } finally {
+          clearTimeout(timeout);
           if (requestId === rankingRequestId) el.refreshRankingButton.disabled = false;
         }
       }
