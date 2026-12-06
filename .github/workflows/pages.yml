@@ -31,12 +31,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir _site
-          for file in index.html common-ui.js normal-score-ack8.js .nojekyll social-card.jpg; do
+          for file in index.html common-ui.js normal-score-ack8.js play-start-handoff.js .nojekyll social-card.jpg; do
             test -f "$file" && test ! -L "$file"
             install -m 0644 -- "$file" "_site/$file"
             cmp -- "$file" "_site/$file"
           done
-          test "$(find _site -mindepth 1 -maxdepth 1 -type f | wc -l)" -eq 5
+          test "$(find _site -mindepth 1 -maxdepth 1 -type f | wc -l)" -eq 6
       - name: Upload this commit's verified Pages artifact
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
