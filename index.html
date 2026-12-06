@@ -1422,6 +1422,7 @@
 
   <script src="common-ui.js"></script>
   <script src="normal-score-ack8.js"></script>
+  <script src="play-start-handoff.js"></script>
   <script>
     (() => {
       "use strict";
@@ -1431,6 +1432,8 @@
       const CLIENT_VERSION = "shiwakezaru-v2.10.0-common";
       const GAME_URL = "https://chameleonjp-lab.github.io/shiwakezaru/";
       const LAB_URL = "https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html?game=shiwakezaru";
+      // Keep V1 ownership until the Lab rollout for this slug is authorized.
+      const playStartHandoff = window.ShiwakezaruStartHandoff(window, { batchEnabled: false });
       const GAME_DESCRIPTION = "上から流れてくる猿を、同じ猿の場所へ仕分けるゲームです。";
 
       const SUPABASE_URL = "https://mlpnjgezrnhdxsxolyzj.supabase.co";
@@ -1758,12 +1761,17 @@
       }
 
       function startGame() {
+        if (state.status !== "countdown" || !currentPlay) return;
+        let playId = null;
+        try { playId = window.crypto.randomUUID(); } catch (_) { /* Keep the game playable without durable counting. */ }
+        currentPlay = Object.freeze({ ...currentPlay, playId });
+        submission = { play: currentPlay, status: "idle" };
         state = createInitialState();
         if (!currentZoneAssignments) applyZoneAssignments(makeZoneAssignments());
         state.status = "game";
         state.sequence = makeSequence();
         state.startedAt = Date.now();
-      void import(/* @vite-ignore */ "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js").then(module => module.recordPlayStart("shiwakezaru")).catch(() => {});
+        if (playId) playStartHandoff.record(playId, state.startedAt);
 
         activeItems = [];
         itemIdSeq = 1;
