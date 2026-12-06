@@ -1397,6 +1397,18 @@
     </div>
   </div>
 
+  <div id="resultImageShare" class="modal" role="dialog" aria-modal="true" aria-labelledby="resultShareHelp">
+    <div class="modal-card">
+      <h2 id="resultShareHelp"></h2>
+      <img id="resultSharePreview" alt="" style="display:block;width:auto;max-width:100%;max-height:40svh;margin:12px auto;-webkit-touch-callout:default" />
+      <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">
+        <a class="btn" id="saveResultImage" download="shiwakezaru-result.png"></a>
+        <button class="btn x-share" id="openXAfterImage" type="button"></button>
+        <button class="btn secondary" id="closeResultImage" type="button"></button>
+      </div>
+    </div>
+  </div>
+
   <div id="shareFallback" class="modal" role="dialog" aria-modal="true" aria-labelledby="shareFallbackTitle">
     <div class="modal-card">
       <h2 id="shareFallbackTitle" data-i18n="popupBlocked">Xを開けませんでした</h2>
@@ -2111,7 +2123,6 @@
         state.retired = retired;
         state.endedAt = Date.now();
         state.finalScore = state.correct * 10 - state.mistakes * 10 - state.misses * 15;
-        finalResult = Object.freeze({ play: currentPlay, retired, correct: state.correct, mistakes: state.mistakes, misses: state.misses, finalScore: state.finalScore });
         stopGameLoop();
 
         if (dragItem) {
@@ -2127,6 +2138,7 @@
         } else {
           saveBestIfNeeded(state.finalScore);
         }
+        finalResult = Object.freeze({ play: currentPlay, retired, correct: state.correct, mistakes: state.mistakes, misses: state.misses, finalScore: state.finalScore, bestUpdated: !retired && state.bestUpdated });
         C.sound(retired ? "cancel" : state.bestUpdated ? "best" : "complete");
 
         safeSetItem(LAST_RESULT_KEY, JSON.stringify({
@@ -2386,11 +2398,146 @@
         openXShare(`${GAME_TITLE}\n${t("description")}\n${GAME_URL}\n#仕分けざる #ゲーム制作`);
       }
 
+      const shareUi = {
+        ja: ["結果画像を保存", "Xの投稿画面を開く", "画像を保存してから、Xの投稿画面で添付してください。"],
+        en: ["Save result image", "Open X composer", "Save the image, then attach it in the X composer."],
+        es: ["Guardar imagen", "Abrir redactor de X", "Guarda la imagen y adjúntala en el redactor de X."],
+        "pt-BR": ["Salvar imagem", "Abrir editor do X", "Salve a imagem e anexe-a no editor do X."],
+        "zh-Hans": ["保存结果图片", "打开 X 发帖页面", "保存图片后，在 X 发帖页面添加图片。"],
+        fr: ["Enregistrer l’image", "Ouvrir l’éditeur X", "Enregistrez l’image, puis joignez-la dans l’éditeur X."],
+        de: ["Ergebnisbild speichern", "X-Editor öffnen", "Speichere das Bild und hänge es im X-Editor an."],
+        ko: ["결과 이미지 저장", "X 작성 화면 열기", "이미지를 저장한 다음 X 작성 화면에서 첨부하세요."],
+        ru: ["Сохранить изображение", "Открыть редактор X", "Сохраните изображение и прикрепите его в редакторе X."],
+        it: ["Salva immagine", "Apri editor di X", "Salva l’immagine e allegala nell’editor di X."],
+        "zh-Hant": ["儲存結果圖片", "開啟 X 發文頁面", "儲存圖片後，在 X 發文頁面附加圖片。"],
+        id: ["Simpan gambar hasil", "Buka penulisan di X", "Simpan gambar lalu lampirkan di halaman penulisan X."],
+        tr: ["Sonuç görselini kaydet", "X düzenleyicisini aç", "Görseli kaydedip X düzenleyicisinde ekle."],
+        vi: ["Lưu ảnh kết quả", "Mở trình soạn X", "Lưu ảnh rồi đính kèm trong trình soạn X."],
+        th: ["บันทึกภาพผลลัพธ์", "เปิดหน้าสร้างโพสต์ X", "บันทึกภาพแล้วแนบในหน้าสร้างโพสต์ X"],
+      };
+      let resultShareBusy = false;
+      let resultShareImage = null;
+
+      function resultShareDetails(result) {
+        return {
+          status: t(result.retired ? "retired" : "completed"),
+          total: result.retired ? t("retired") : formatScore(result.finalScore),
+          rows: [
+            [t("sortScore"), formatScore(result.correct * 10)],
+            [t("mistakes"), t("times", { n: result.mistakes })],
+            [t("misses"), t("times", { n: result.misses })],
+          ],
+          best: result.bestUpdated ? t("newBest") : "",
+        };
+      }
+
+      function drawResultShare(details) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 900; canvas.height = 960;
+        const ctx = canvas.getContext("2d");
+        const fill = (color, x, y, w, h, radius) => {
+          ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(x, y, w, h, radius); ctx.fill();
+        };
+        const label = (value, x, y, max, size, weight = 800, color = "#2b2118", align = "center", font = "system-ui, sans-serif") => {
+          ctx.textAlign = align; ctx.textBaseline = "middle"; ctx.fillStyle = color;
+          while (size > 12) {
+            ctx.font = weight + " " + size + "px " + font;
+            if (ctx.measureText(value).width <= max) break;
+            size--;
+          }
+          ctx.fillText(value, x, y, max);
+        };
+        const bg = ctx.createLinearGradient(0, 0, 900, 960);
+        bg.addColorStop(0, "#fff8ea"); bg.addColorStop(1, "#f3e3cd");
+        ctx.fillStyle = bg; ctx.fillRect(0, 0, 900, 960);
+        fill("#ead7be", 46, 47, 808, 866, 42);
+        fill("#fffcf5", 46, 36, 808, 866, 42);
+        ["#dcf3f5", "#f5e7ba", "#d5eedc", "#f5dce7"].forEach((color, i) => {
+          fill(color, 254 + 100 * i, 68, 92, 85, 20);
+          label(MONKEY_TYPES[i], 300 + 100 * i, 113, 70, 49, 400, "#2b2118", "center", '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif');
+        });
+        label(GAME_TITLE, 450, 201, 716, 59, 900, "#633917");
+        label(t("result"), 450, 260, 710, 30, 700, "#746457");
+        fill(details.status === t("retired") ? "#f8dfda" : "#dceee7", 258, 295, 384, 51, 24);
+        label(details.status, 450, 321, 348, 31, 850, details.status === t("retired") ? "#a63737" : "#176c62");
+        for (const [[key, value], i] of details.rows.map((row, i) => [row, i])) {
+          const y = 369 + i * 68;
+          fill("#f4ecdf", 86, y, 728, 58, 15);
+          label(key, 112, y + 30, 432, 30, 700, "#554539", "left");
+          label(value, 791, y + 30, 232, 32, 900, "#2b2118", "right");
+        }
+        fill("#fff3d5", 86, 586, 728, 201, 27);
+        label(t("total"), 450, 630, 674, 34, 780, "#6b492b");
+        label(details.total, 450, 711, 660, 82, 900, "#2b2118");
+        if (details.best) {
+          fill("#dceee7", 184, 800, 532, 57, 20);
+          label(details.best, 450, 830, 486, 29, 850, "#176c62");
+        }
+        label(new URL(GAME_URL).host + "/shiwakezaru/", 450, 929, 794, 21, 650, "#5c4c3b");
+        const png = canvas.toDataURL("image/png");
+        const bytes = Uint8Array.from(atob(png.split(",")[1]), letter => letter.charCodeAt(0));
+        return new Blob([bytes], { type: "image/png" });
+      }
+
+      function resetResultImageShare() {
+        resultShareBusy = false;
+        const dialog = document.getElementById("resultImageShare");
+        dialog.classList.remove("show");
+        const preview = document.getElementById("resultSharePreview");
+        const save = document.getElementById("saveResultImage");
+        preview.removeAttribute("src");
+        save.removeAttribute("href");
+        if (resultShareImage) URL.revokeObjectURL(resultShareImage);
+        resultShareImage = null;
+      }
+
       async function shareResult() {
-        if (!finalResult) return;
+        if (!finalResult || state.status !== "result" || resultShareBusy) return;
+        resetResultImageShare();
+        dismissShareFallback();
         const result = finalResult;
-        const detail = result.retired ? t("retired") : `${t("total")}: ${formatScore(result.finalScore)}`;
-        openXShare(`${GAME_TITLE}\n${detail}\n${t("mistakes")}: ${result.mistakes} / ${t("misses")}: ${result.misses}\n${GAME_URL}\n#仕分けざる #ゲーム制作`);
+        const generation = shareGeneration;
+        const lang = document.documentElement.lang;
+        const active = () => finalResult === result && shareGeneration === generation && state.status === "result" && document.documentElement.lang === lang;
+        const details = resultShareDetails(result);
+        const text = [GAME_TITLE, details.status, ...details.rows.map(([label, value]) => label + ": " + value),
+          ...(!result.retired ? [t("total") + ": " + details.total] : []), details.best].filter(Boolean).join("\n");
+        const postText = text + "\n" + GAME_URL;
+        let image;
+        try { image = drawResultShare(details); }
+        catch (_) { openXShare(postText); return; }
+        let fileData;
+        if (typeof navigator.share === "function" && typeof navigator.canShare === "function" && typeof File === "function") {
+          try {
+            const files = [new File([image], "shiwakezaru-result.png", { type: "image/png" })];
+            const data = { files, text, url: GAME_URL };
+            if (navigator.canShare({ files }) && navigator.canShare(data)) fileData = data;
+          } catch (_) { /* Continue to manual image attachment. */ }
+        }
+        if (fileData) {
+          resultShareBusy = true;
+          try { await navigator.share(fileData); return; }
+          catch (error) { if (error?.name === "AbortError") return; }
+          finally { if (active()) resultShareBusy = false; }
+        }
+        if (!active()) return;
+        try { resultShareImage = URL.createObjectURL(image); }
+        catch (_) { openXShare(postText); return; }
+        const [saveText, openText, help] = shareUi[lang] || shareUi.en;
+        const dialog = document.getElementById("resultImageShare");
+        const preview = document.getElementById("resultSharePreview");
+        const save = document.getElementById("saveResultImage");
+        const open = document.getElementById("openXAfterImage");
+        const close = document.getElementById("closeResultImage");
+        document.getElementById("resultShareHelp").textContent = help;
+        preview.src = resultShareImage; preview.alt = details.status + " · " + details.total;
+        save.href = resultShareImage; save.textContent = saveText;
+        open.textContent = openText;
+        open.onclick = () => { if (active()) openXShare(postText); };
+        close.textContent = t("close");
+        close.onclick = () => { resetResultImageShare(); el.shareResultButton.focus(); };
+        dialog.classList.add("show");
+        save.focus();
       }
 
       function openXShare(text) {
@@ -2463,6 +2610,7 @@
       function dismissShareFallback(restoreFocus = false) {
         shareGeneration += 1;
         document.getElementById("shareFallback").classList.remove("show");
+        if (typeof resetResultImageShare === "function") resetResultImageShare();
         if (restoreFocus) (state.status === "result" ? el.shareResultButton : el.shareGameButton).focus();
       }
 
@@ -2499,6 +2647,7 @@
       }
 
       function renderLocale() {
+        if (state.status === "result" && typeof resetResultImageShare === "function") dismissShareFallback();
         C.applyText(document);
         document.getElementById("nameSaveStatus").textContent = nameSaveFailed ? t("storageFailed") : "";
         updateBestScoreText();
@@ -2550,7 +2699,7 @@
         document.addEventListener("keydown", (event) => {
           if (event.key === "Escape") {
             if (el.rulesModal.classList.contains("show")) closeRules();
-            if (document.getElementById("shareFallback").classList.contains("show")) dismissShareFallback(true);
+            if (document.getElementById("shareFallback").classList.contains("show") || document.getElementById("resultImageShare").classList.contains("show")) dismissShareFallback(true);
           }
         });
 

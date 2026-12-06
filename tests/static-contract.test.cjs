@@ -17,6 +17,7 @@ assert.ok(source.includes('<link rel="canonical" href="https://chameleonjp-lab.g
 assert.ok(source.includes('<meta property="og:image" content="https://chameleonjp-lab.github.io/shiwakezaru/social-card.jpg"'));
 assert.ok(source.includes('<meta name="twitter:image" content="https://chameleonjp-lab.github.io/shiwakezaru/social-card.jpg"'));
 assert.equal(fs.readFileSync(path.join(root,'social-card.jpg')).readUInt16BE(0), 0xffd8);
-assert.ok(!source.includes('navigator.share'), 'Use X intent, not native share');
+assert.ok(source.includes('navigator.share(fileData)') && source.includes('navigator.canShare({ files })'), 'Native sharing requires PNG-file capability');
+assert.ok(source.includes('id="saveResultImage"') && source.includes('id="openXAfterImage"'), 'Unsupported native share has explicit image saving and an X composer');
 assert.ok(!source.includes('normalizePlayerName(name) === currentName'), 'Do not identify people by display name');
 console.log('PASS: preserved rules and static integration contracts');
