@@ -138,7 +138,7 @@ function createPlayStartHandoff(win, {
   const putting = new Map();
   const conflicts = new Set();
   const storageDeferred = new Set();
-  let restoring, sharedProof = false, lastModuleCouldConfirm = false;
+  let restoring, sharedProof = false, lastModuleCouldConfirm;
   let module;
   let task;
   let timer;
@@ -257,7 +257,7 @@ function createPlayStartHandoff(win, {
   }
   function arm() {
     if (([...memory.keys()].some(id=>!conflicts.has(id)&&!storageDeferred.has(id)
-      &&(canHandoff(id)||(backed.has(id)&&lastModuleCouldConfirm))) || needsSharedResume()) && win.navigator.onLine !== false)
+      &&(canHandoff(id)||(backed.has(id)&&lastModuleCouldConfirm!==false))) || needsSharedResume()) && win.navigator.onLine !== false)
       timer = win.setTimeout(flush, Math.max(1000, retryAt-now()));
   }
   function flush() {
@@ -272,8 +272,8 @@ function createPlayStartHandoff(win, {
     if (now() < retryAt) { arm(); return; }
     task = (async () => {
       module ??= await load(imports);
-      lastModuleCouldConfirm=hasDurableTransfer();
       if (typeof module.recordPlayStart !== "function") throw new Error("Shared handoff export unavailable");
+      lastModuleCouldConfirm=hasDurableTransfer();
       // Do not replay into a historical client that cannot attest ownership.
       if (module.PLAY_START_DURABLE_HANDOFF !== 1)
         throw new Error("Shared durable acknowledgement unavailable");
