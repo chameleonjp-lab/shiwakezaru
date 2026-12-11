@@ -196,6 +196,21 @@ async function main(){
   await unread.close();
   console.log('PASS '+(engine===webkit?'WebKit':'Chromium')+': locked point-read failure retains the receipt until the next successful handoff.');
   }
+  {
+  const localRaceId='93f1e99b-1546-4a6f-8870-0011234567d1';
+  const seedLocal=await open('offline');
+  await seedLocal.evaluate(async id=>{handoff.record(id);await handoff.flush();},localRaceId);
+  await seedLocal.close();
+  const staleLocal=await open('pauseImport',false);
+  await staleLocal.waitForFunction(()=>typeof window.resumeImport==='function');
+  const firstLocal=await open('');
+  assert.deepEqual(await firstLocal.evaluate(()=>confirmed),[{slug:'shiwakezaru',options:{id:localRaceId,mode:'default',startedAt:begin,legacyOwned:true}}]);
+  await staleLocal.evaluate(async()=>{window.resumeImport();await handoff.flush();});
+  assert.deepEqual(await staleLocal.evaluate(()=>calls),[],'a second tab must not recreate the acknowledged localStorage receipt');
+  await firstLocal.close();
+  await staleLocal.close();
+  console.log('PASS '+(engine===webkit?'WebKit':'Chromium')+': stale LocalStorage receipt is not re-created after confirmed handoff.');
+  }
   const flakyId='93f1e99b-1546-4a6f-8870-001123456791';
   const seeded=await open('denied&offline');
   await seeded.evaluate(async id=>{handoff.record(id);await handoff.flush();},flakyId);

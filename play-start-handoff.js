@@ -139,6 +139,7 @@ function createPlayStartHandoff(win, {
 } = {}) {
   if (!enabled) return {record() {}, flush() {}};
   const memory = new Map();
+  const locallyStored = new Set();
   const backup = createPlayStartBackup(win);
   const backed = new Map();
   const putting = new Map();
@@ -166,7 +167,9 @@ function createPlayStartHandoff(win, {
     try {
       const serialized = JSON.stringify(receipt);
       win.localStorage.setItem(keyPrefix + id, serialized);
-      return win.localStorage.getItem(keyPrefix + id) === serialized;
+      if (win.localStorage.getItem(keyPrefix + id) !== serialized) return false;
+      locallyStored.add(id);
+      return true;
     } catch { report("start_storage_write_failed"); }
     return false;
   }
@@ -183,7 +186,7 @@ function createPlayStartHandoff(win, {
         const id = key.slice(keyPrefix.length);
         try {
           const receipt = readReceipt(storage.getItem(key));
-          if (pattern.test(id) && receipt) remember(id,receipt);
+          if (pattern.test(id) && receipt) { locallyStored.add(id); remember(id,receipt); }
           else if (receipt) report("invalid_start_retained");
         } catch { report("invalid_start_retained"); }
       }
@@ -234,7 +237,7 @@ function createPlayStartHandoff(win, {
     catch { report("start_storage_read_failed"); }
     try {
       const receipt = readReceipt(raw);
-      if (receipt) remember(id,receipt);
+      if (receipt) { locallyStored.add(id); remember(id,receipt); }
     } catch { report("invalid_start_retained"); return; }
     if (memory.has(id) && memory.get(id).startedAt !== startedAt) {
       report("start_identity_conflict");
@@ -308,11 +311,19 @@ function createPlayStartHandoff(win, {
               backed.delete(id);
               if(typeof snapshot!=="string"){
                 memory.delete(id);
-                  return;
+                locallyStored.delete(id);
+                return;
               }
             }else if(current!==cached){
               conflicts.add(id);report("start_backup_identity_conflict");return;
             }
+          }
+          if (!backed.has(id) && locallyStored.has(id) && typeof snapshot !== 'string') {
+            // Null is a successful read of a removed row; an unavailable
+            // store is not proof of removal. Keep only the latter pending.
+            if (snapshot === null) { memory.delete(id); locallyStored.delete(id); }
+            else storageDeferred.add(id);
+            return;
           }
           const receipt = memory.get(id);
           if (!receipt) return;
@@ -345,6 +356,7 @@ function createPlayStartHandoff(win, {
             catch {report("start_backup_cleanup_failed");}
           }
           memory.delete(id);
+          locallyStored.delete(id);
         };
         try {
           if (win.navigator.locks?.request)
