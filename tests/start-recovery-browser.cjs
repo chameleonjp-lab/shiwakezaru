@@ -273,6 +273,23 @@ async function main(){
   assert.deepEqual(await repaired.evaluate(()=>confirmed),[{slug:'shiwakezaru',options:{id:partialId,mode:'default',legacyOwned:true,startedAt:begin}}]);
   await repaired.close();
   console.log('PASS: failed scans wait 15/30/60 seconds; conflicting and independent receipts stay separate');
+  const mixedId='93f1e99b-1546-4a6f-8870-0011234567dd';
+  const mixedSeed=await open('denied&offline');
+  await mixedSeed.evaluate(async id=>{handoff.record(id);await handoff.flush();},mixedId);
+  await mixedSeed.evaluate(({id,begin})=>{
+    localStorage.setItem('shiwakezaru:play-start-handoff:v1:'+id,JSON.stringify({startedAt:begin,legacyAttempted:false}));
+  },{id:mixedId,begin});
+  await mixedSeed.close();
+  const mixed=await open('later&modern&blockFactory');
+  assert.deepEqual(await mixed.evaluate(()=>calls),[]);
+  await mixed.evaluate(()=>{window.blockFactory=false;window.clock+=15000;void window.retry();});
+  await mixed.waitForFunction(()=>typeof window.finishSharedSave==='function');
+  await mixed.evaluate(async()=>{window.finishSharedSave(true);await handoff.flush();});
+  assert.deepEqual(await mixed.evaluate(()=>confirmed),[{slug:'shiwakezaru',options:{id:mixedId,mode:'default',startedAt:begin,legacyOwned:true}}],
+    'a surviving old-ownership marker must not be rolled back by a second copy');
+  assert.deepEqual(await stored(mixed),[]);
+  assert.equal(await mixed.evaluate(id=>localStorage.getItem('shiwakezaru:play-start-handoff:v1:'+id),mixedId),null);
+  await mixed.close();
   const flakyId='93f1e99b-1546-4a6f-8870-001123456791';
   const seeded=await open('denied&offline');
   await seeded.evaluate(async id=>{handoff.record(id);await handoff.flush();},flakyId);
