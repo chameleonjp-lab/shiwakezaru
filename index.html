@@ -1431,7 +1431,7 @@
       const GAME_SLUG = "shiwakezaru";
       const CLIENT_VERSION = "shiwakezaru-v2.10.0-common";
       const GAME_URL = "https://chameleonjp-lab.github.io/shiwakezaru/";
-      const LAB_URL = "https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html?game=shiwakezaru";
+      const LAB_URL = (globalThis.location?.origin === "https://chameleonjp.com" ? "https://chameleonjp.com/chameleonjp_lab/ranking.html?game=shiwakezaru" : "https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html?game=shiwakezaru");
       // Keep V1 ownership until the Lab rollout for this slug is authorized.
       const playStartHandoff = window.ShiwakezaruStartHandoff(window, { batchEnabled: false });
       const GAME_DESCRIPTION = "上から流れてくる猿を、同じ猿の場所へ仕分けるゲームです。";
