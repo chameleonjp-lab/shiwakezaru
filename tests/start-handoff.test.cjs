@@ -37,3 +37,27 @@ test('unreadable or missing date storage cannot claim durability for an unsaved 
  helper.record(id,stamp);await helper.flush();
  assert.equal(seen,0);assert.equal(rows.get(key),'broken');
 });
+
+test('recovery writes the supplied time and unchanged owner even when the browser clock advances',async()=>{
+ for(const batchEnabled of [false,true]){
+  const rows=new Map(),timers=new Map(), window={navigator:{onLine:false},addEventListener(){},dispatchEvent(){},
+   setTimeout(fn,ms){const timer=Symbol();timers.set(timer,{fn,ms});return timer;},clearTimeout(timer){timers.delete(timer);}};
+  let writable=false, now=stamp+3000, pulls=0;
+  Object.defineProperty(window,'localStorage',{get(){
+   if(!writable)throw Error('temporary denial');
+   return {getItem:k=>rows.get(k)??null,setItem:(k,v)=>rows.set(k,v)};
+  }});
+  vm.runInNewContext(code,{window});
+  const c=window.ShiwakezaruStartHandoff(window,{enabled:true,batchEnabled,now:()=>now,load:async()=>{pulls++;throw Error('offline');}});
+  c.record(id,stamp);
+  await c.flush();
+  assert.equal(rows.size,0);
+  const [[timer,retry]]=[...timers];
+  assert.equal(retry.ms,1000);
+  writable=true;now+=30000;
+  timers.delete(timer);retry.fn();
+  assert.deepEqual(JSON.parse(rows.get(key)),{startedAt:stamp,legacyAttempted:!batchEnabled});
+  assert.equal(timers.size,0);
+  assert.equal(pulls,0);
+ }
+});
