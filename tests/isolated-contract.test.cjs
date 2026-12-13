@@ -254,10 +254,16 @@ for (const width of [320, 402]) {
   covered=true;tick(50);
   assert.ok(nodes.every(n=>n.getBoundingClientRect().bottom>field.top));
   assert.deepEqual(starts,[],'covered targets cannot receive a tap');
-  const press=()=>nodes[0].press({pointerId:1,clientX:120,clientY:84,preventDefault:noop,stopPropagation:noop});
+  const press=(beforeStart=false)=>{
+    const b=nodes[0].getBoundingClientRect();
+    const clientX=(b.left+b.right)/2, clientY=(Math.max(field.top,b.top)+b.bottom)/2;
+    assert.equal(d.elementFromPoint(clientX,clientY),nodes[0]);
+    if(!beforeStart) assert.ok(clientY>=x.window.visualViewport.offsetTop);
+    nodes[0].press({pointerId:1,clientX,clientY,preventDefault:noop,stopPropagation:noop});
+  };
   covered=false;tick(16);
   assert.deepEqual(starts,[],'a sliver of the frame is not a readable instruction');
-  press();assert.equal(vm.runInNewContext('dragItem',x),null);
+  press(true);assert.equal(vm.runInNewContext('dragItem',x),null);
   covered=true;
   for(let i=0;i<2500;i++)tick(50);
   assert.equal(nodes.length,3,'only the first wave waits under the cover');
