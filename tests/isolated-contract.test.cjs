@@ -146,3 +146,63 @@ async function main() {
   console.log('PASS: isolated locale/storage/name/submission/ranking/X closures; no game IIFE or network executed');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
+
+// Drive the actual countdown callbacks, including queued deliveries after cancellation.
+{
+  let now = 0, seq = 0, frames = 0;
+  const callbacks = new Map(), events = {}, starts = [], noop = () => {};
+  const listen = (k, fn) => { events[k] = fn; };
+  const schedule = (fn, delay, repeat=false) => { callbacks.set(++seq, { fn, delay, repeat }); return seq; };
+  const cancel = key => callbacks.delete(key);
+  const d = {hidden:false,addEventListener:listen};
+  const x = {
+    document:d, window:{addEventListener:listen, setTimeout:schedule, clearTimeout:cancel, setInterval:(fn,delay)=>schedule(fn,delay,true), clearInterval:cancel,
+      requestAnimationFrame:()=>++frames, cancelAnimationFrame:noop, crypto:{randomUUID:()=>String(frames+1)}},
+    C:{sound:noop,unlockAudio:noop,silence:noop}, t:k=>k, performance:{now:()=>now}, Date:{now:()=>now},
+    el:{homeNameInput:{value:'Sort'},countdownNumber:{}},
+    screens:Object.fromEntries(['home','game','countdown'].map(k=>[k,{classList:{add:()=>{x.screen=k},remove:noop}}])),
+    playStartHandoff:{record:(id,time)=>starts.push([id,time,x.screen])},
+    persistHomeName:noop,updatePlayerNameViews:noop,updateBestScoreText:noop,dismissShareFallback:noop,
+    makeZoneAssignments:()=>({}),applyZoneAssignments:noop,makeSequence:()=>[],gameLoop:noop,
+    clearGameFieldItems:noop,updateGameHud:noop
+  };
+  const take=(a,b)=>inline[0].slice(inline[0].indexOf(a),inline[0].indexOf(b,inline[0].indexOf(a)));
+  vm.runInNewContext([
+    take('let state = createInitialState()', 'function createInitialState()'),
+    ...['createInitialState','showScreen','requestGameStart','normalizePlayerName','startCountdown','startGame','stopGameLoop','finishToHome'].map(selected),
+    take('document.addEventListener("visibilitychange"', 'el.closeRulesButton.addEventListener')
+  ].join('\n'),x);
+  const hide=h=>{ d.hidden=h; events.visibilitychange(); };
+  function step(ms, mark) {
+    assert.equal(callbacks.size,1);
+    const [key,item]=[...callbacks][0];
+    assert.equal(item.delay,ms);
+    now+=ms; if(!item.repeat) callbacks.delete(key); item.fn();
+    assert.equal(x.el.countdownNumber.textContent,mark);
+  }
+  x.requestGameStart();x.requestGameStart();
+  step(700,'2');now+=250;
+  const old=[...callbacks.values()][0];
+  hide(true);now+=30000;old.fn();
+  assert.equal(x.el.countdownNumber.textContent,'2','hidden callback advanced a mark');
+  assert.equal(callbacks.size,0);assert.equal(frames,0);
+  hide(false);hide(false);old.fn();
+  step(450,'1');step(700,'go');
+  const go=[...callbacks.values()][0];
+  now+=100;events.pagehide();hide(true);now+=1000;
+  hide(false);go.fn();assert.equal(callbacks.size,0);
+  events.pageshow();events.pageshow();hide(false);go.fn();
+  assert.deepEqual(starts,[]);assert.equal(x.screen,'countdown');
+  step(600,'go');go.fn();hide(false);
+  assert.deepEqual(starts,[['1',now,'game']]);assert.equal(frames,1);
+  x.finishToHome();x.requestGameStart();
+  const stale=[...callbacks.values()][0];
+  x.finishToHome();x.requestGameStart();stale.fn();go.fn();
+  assert.equal(x.el.countdownNumber.textContent,'3');
+  step(700,'2');step(700,'1');step(700,'go');
+  const late=[...callbacks.values()][0];
+  d.hidden=true;callbacks.clear();late.fn();assert.equal(starts.length,1);
+  hide(false);late.fn();step(700,'go');
+  assert.deepEqual(starts[1],['2',now,'game']);assert.equal(frames,2);
+  console.log('PASS: hidden marks, GO, stale timers, back, replay and duplicate wake');
+}

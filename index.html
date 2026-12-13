@@ -1537,7 +1537,8 @@
       let toastTimer = 0;
       let shareGeneration = 0;
       let nameSaveFailed = false;
-      let countdownTimer = 0;
+      let countdown = null;
+      let pageSuspended = false;
       let gameEnding = false;
       let currentPlay = null;
       let finalResult = null;
@@ -1740,6 +1741,7 @@
 
 
       function startCountdown() {
+        countdown?.pause();
         stopGameLoop();
         clearGameFieldItems();
         gameEnding = false;
@@ -1748,20 +1750,41 @@
         const marks = ["3", "2", "1", t("go")];
         let index = 0;
         el.countdownNumber.textContent = marks[index];
-        window.clearInterval(countdownTimer);
-        countdownTimer = window.setInterval(() => {
-          index += 1;
-          if (index < marks.length) {
+        // Keep the remaining time of each mark, including GO. A canceled
+        // callback must not advance even if another play has already started.
+        const play = currentPlay;
+        let ticket = null;
+        let remaining = 700;
+        const run = countdown = { pause, resume };
+        function pause() {
+          if (!ticket) return;
+          window.clearTimeout(ticket.timer);
+          remaining = Math.max(0, ticket.due - performance.now());
+          ticket = null;
+        }
+        function resume() {
+          if (ticket || countdown !== run || document.hidden || pageSuspended ||
+              state.status !== "countdown" || currentPlay !== play) return;
+          const next = ticket = { due: performance.now() + remaining };
+          next.timer = window.setTimeout(() => {
+            if (ticket !== next || countdown !== run) return;
+            ticket = null;
+            if (document.hidden || pageSuspended || state.status !== "countdown" || currentPlay !== play) return;
+            if (++index === marks.length) {
+              countdown = null;
+              startGame();
+              return;
+            }
             el.countdownNumber.textContent = marks[index];
-          } else {
-            window.clearInterval(countdownTimer);
-            startGame();
-          }
-        }, 700);
+            remaining = 700;
+            resume();
+          }, remaining);
+        }
+        resume();
       }
 
       function startGame() {
-        if (state.status !== "countdown" || !currentPlay) return;
+        if (countdown || document.hidden || pageSuspended || state.status !== "countdown" || !currentPlay) return;
         let playId = null;
         try { playId = window.crypto.randomUUID(); } catch (_) { /* Keep the game playable without durable counting. */ }
         currentPlay = Object.freeze({ ...currentPlay, playId });
@@ -1771,7 +1794,6 @@
         state.status = "game";
         state.sequence = makeSequence();
         state.startedAt = Date.now();
-        if (playId) playStartHandoff.record(playId, state.startedAt);
 
         activeItems = [];
         itemIdSeq = 1;
@@ -1782,6 +1804,7 @@
         showScreen("game");
         lastFrameTime = performance.now();
         animationFrameId = window.requestAnimationFrame(gameLoop);
+        if (playId) playStartHandoff.record(playId, state.startedAt);
       }
 
       function stopGameLoop() {
@@ -2647,6 +2670,8 @@
       }
 
       function finishToHome() {
+        countdown?.pause();
+        countdown = null;
         stopGameLoop();
         dismissShareFallback();
         rankingRequestId += 1;
@@ -2689,7 +2714,12 @@
           if (event.target.closest("#soundButton, #volumeInput")) return;
           C.unlockAudio();
         }, { capture: true, passive: true });
-        document.addEventListener("visibilitychange", () => { if (document.hidden) C.silence(); });
+        document.addEventListener("visibilitychange", () => {
+          if (document.hidden) { countdown?.pause(); C.silence(); }
+          else countdown?.resume();
+        });
+        window.addEventListener("pagehide", () => { pageSuspended = true; countdown?.pause(); });
+        window.addEventListener("pageshow", () => { pageSuspended = false; countdown?.resume(); });
         el.closeRulesButton.addEventListener("click", closeRules);
         el.rulesModal.addEventListener("click", (event) => {
           if (event.target === el.rulesModal) closeRules();
