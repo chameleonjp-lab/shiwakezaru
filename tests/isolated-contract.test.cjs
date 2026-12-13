@@ -159,7 +159,8 @@ for (const width of [320, 402]) {
   let covered = true, raf, uuid = 0;
   const field = {left:0,top:80,right:width,bottom:480,width,height:400};
   const d = {hidden:false,addEventListener:listen,
-    createElement:()=>({dataset:{},style:{},setAttribute:noop,addEventListener(k){this.bound=k;},
+    createElement:()=>({dataset:{},style:{},classList:{add:noop,remove:noop},setAttribute:noop,
+      addEventListener(k,fn){if(k==='pointerdown'){this.bound=k;this.press=fn}},removeEventListener:noop,
       getBoundingClientRect(){
         const x=parseFloat(this.style.left), y=field.top+parseFloat(this.style.top);
         return {left:x-side/2,right:x+side/2,top:y-side/2,bottom:y+side/2};
@@ -191,7 +192,8 @@ for (const width of [320, 402]) {
     take('let state = createInitialState()', 'function createInitialState()'),
     take('const TOTAL_ITEMS =', 'const BEST_KEY ='),
     take('function gameLoop(', 'function maybeSpeedUp('),
-    take('function getFieldMetrics(', 'function beginDrag('),
+    take('function getFieldMetrics(', 'function onPointerMove('),
+    selected('cleanupDragListeners'), 'function onPointerMove(){} function onPointerUp(){} function onPointerCancel(){}',
     'globalThis.gameClock=()=>state.startedAt;',
     ...['createInitialState','showScreen','requestGameStart','normalizePlayerName','startCountdown','startGame','stopGameLoop','finishToHome'].map(selected),
     take('document.addEventListener("visibilitychange"', 'el.closeRulesButton.addEventListener')
@@ -252,10 +254,30 @@ for (const width of [320, 402]) {
   covered=true;tick(50);
   assert.ok(nodes.every(n=>n.getBoundingClientRect().bottom>field.top));
   assert.deepEqual(starts,[],'covered targets cannot receive a tap');
+  const press=()=>nodes[0].press({pointerId:1,clientX:120,clientY:84,preventDefault:noop,stopPropagation:noop});
   covered=false;tick(16);
+  assert.deepEqual(starts,[],'a sliver of the frame is not a readable instruction');
+  press();assert.equal(vm.runInNewContext('dragItem',x),null);
+  covered=true;
+  for(let i=0;i<2500;i++)tick(50);
+  assert.equal(nodes.length,3,'only the first wave waits under the cover');
+  assert.deepEqual(starts,[]);
+  covered=false;
+  x.window.visualViewport={offsetTop:0,offsetLeft:0,width:60,height:440};
+  for(let i=0;i<160;i++)tick(50);
+  assert.deepEqual(starts,[],'zoomed beyond every lane');
+  x.window.visualViewport={offsetTop:300,offsetLeft:0,width,height:250};
+  let reachedY;
+  for(let i=0;i<160&&!starts.length;i++){
+    tick(50);
+    if(starts.length) reachedY=field.top+parseFloat(nodes[0].style.top);
+  }
+  assert.ok(reachedY>=300&&reachedY<field.bottom,'outside the visible viewport is not playable');
   assert.deepEqual(starts,[['2',now,'game']]);
   tick(16);hide(true);hide(false);tick(16);
   assert.equal(starts.length,1);assert.equal(x.gameClock(),clock);
+  press();assert.equal(vm.runInNewContext('dragItem?.pointerId',x),1);
+  delete x.window.visualViewport;
   x.finishToHome();x.requestGameStart();
   const stale=[...callbacks.values()][0];
   x.finishToHome();x.requestGameStart();stale.fn();go.fn();
@@ -267,13 +289,13 @@ for (const width of [320, 402]) {
   assert.equal(starts.length,1);
   tick(50);tick(50);tick(50);
   tick(15); // y=-24.12px: only the 50px target has entered the field.
-  assert.equal(starts.length,width===320?1:2);
-  if(width===320)tick(35);
+  assert.equal(starts.length,1,'even the larger tile has not shown its center yet');
+  for(let i=0;i<10&&!starts[1];i++)tick(50);
   assert.deepEqual(starts[1],['3',now,'game']);
   x.finishToHome();
   x.window.crypto.randomUUID=()=>{throw Error('unavailable')};
   x.requestGameStart();step(700,'2');step(700,'1');step(700,'go');step(700,'go');
-  for(let n=0;n<5;n++)tick(50);
+  for(let n=0;n<13;n++)tick(50);
   assert.equal(nodes.length,3);
   assert.equal(vm.runInNewContext('currentPlay.eligible && currentPlay.playId === null && submission.play === currentPlay',x),true);
   const reached=positions();

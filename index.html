@@ -1843,7 +1843,7 @@
         lastFrameTime = now;
 
         maybeSpeedUp();
-        spawnAvailableItems();
+        if (state.playableReached || !activeItems.length) spawnAvailableItems();
         moveItems(dt);
         checkMissedItems();
         updateGameHud();
@@ -1860,15 +1860,18 @@
 
       function hasPlayableTarget() {
         const field = el.gameField.getBoundingClientRect();
+        const view = window.visualViewport;
+        const left = view?.offsetLeft ?? 0, top = view?.offsetTop ?? 0;
+        const right = left + (view?.width ?? window.innerWidth);
+        const bottom = top + (view?.height ?? window.innerHeight);
         return activeItems.some(({ node, processed, dragging }) => {
           if (processed || dragging) return false;
           const box = node.getBoundingClientRect();
-          const left = Math.max(0, field.left, box.left);
-          const top = Math.max(0, field.top, box.top);
-          const right = Math.min(window.innerWidth, field.right, box.right);
-          const bottom = Math.min(window.innerHeight, field.bottom, box.bottom);
-          return right > left && bottom > top &&
-            document.elementFromPoint((left + right) / 2, (top + bottom) / 2) === node;
+          const x = (box.left + box.right) / 2, y = (box.top + box.bottom) / 2;
+          return box.right > box.left && box.bottom > box.top &&
+            x >= Math.max(left, field.left) && x < Math.min(right, field.right) &&
+            y >= Math.max(top, field.top) && y < Math.min(bottom, field.bottom) &&
+            document.elementFromPoint(x, y) === node;
         });
       }
 
@@ -1973,11 +1976,16 @@
         const { rect } = getFieldMetrics();
         const bottomLimit = rect.height + 44;
         const missed = activeItems.filter((item) => !item.processed && !item.dragging && item.y > bottomLimit);
-        missed.forEach((item) => processItem(item, "miss", null));
+        // A fully covered first wave is not a missed attempt. Keep its items and order.
+        missed.forEach((item) => {
+          if (state.playableReached) return processItem(item, "miss", null);
+          item.y = SPAWN_MARGIN_Y;
+          placeItemNode(item);
+        });
       }
 
       function beginDrag(event, item) {
-        if (state.status !== "game" || gameEnding || item.processed) return;
+        if (state.status !== "game" || !state.playableReached || gameEnding || item.processed) return;
         if (dragItem && dragItem !== item) return;
         C.sound("select");
         event.preventDefault();
