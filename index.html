@@ -1537,7 +1537,8 @@
       let toastTimer = 0;
       let shareGeneration = 0;
       let nameSaveFailed = false;
-      let countdownTimer = 0;
+      let countdown = null;
+      let pageSuspended = false;
       let gameEnding = false;
       let currentPlay = null;
       let finalResult = null;
@@ -1565,6 +1566,7 @@
           finalScore: 0,
           bestUpdated: false,
           startedAt: 0,
+          playableReached: false,
           endedAt: 0,
         };
       }
@@ -1740,6 +1742,7 @@
 
 
       function startCountdown() {
+        countdown?.pause();
         stopGameLoop();
         clearGameFieldItems();
         gameEnding = false;
@@ -1748,20 +1751,41 @@
         const marks = ["3", "2", "1", t("go")];
         let index = 0;
         el.countdownNumber.textContent = marks[index];
-        window.clearInterval(countdownTimer);
-        countdownTimer = window.setInterval(() => {
-          index += 1;
-          if (index < marks.length) {
+        // Keep the remaining time of each mark, including GO. A canceled
+        // callback must not advance even if another play has already started.
+        const play = currentPlay;
+        let ticket = null;
+        let remaining = 700;
+        const run = countdown = { pause, resume };
+        function pause() {
+          if (!ticket) return;
+          window.clearTimeout(ticket.timer);
+          remaining = Math.max(0, ticket.due - performance.now());
+          ticket = null;
+        }
+        function resume() {
+          if (ticket || countdown !== run || document.hidden || pageSuspended ||
+              state.status !== "countdown" || currentPlay !== play) return;
+          const next = ticket = { due: performance.now() + remaining };
+          next.timer = window.setTimeout(() => {
+            if (ticket !== next || countdown !== run) return;
+            ticket = null;
+            if (document.hidden || pageSuspended || state.status !== "countdown" || currentPlay !== play) return;
+            if (++index === marks.length) {
+              countdown = null;
+              startGame();
+              return;
+            }
             el.countdownNumber.textContent = marks[index];
-          } else {
-            window.clearInterval(countdownTimer);
-            startGame();
-          }
-        }, 700);
+            remaining = 700;
+            resume();
+          }, remaining);
+        }
+        resume();
       }
 
       function startGame() {
-        if (state.status !== "countdown" || !currentPlay) return;
+        if (countdown || document.hidden || pageSuspended || state.status !== "countdown" || !currentPlay) return;
         let playId = null;
         try { playId = window.crypto.randomUUID(); } catch (_) { /* Keep the game playable without durable counting. */ }
         currentPlay = Object.freeze({ ...currentPlay, playId });
@@ -1771,7 +1795,6 @@
         state.status = "game";
         state.sequence = makeSequence();
         state.startedAt = Date.now();
-        if (playId) playStartHandoff.record(playId, state.startedAt);
 
         activeItems = [];
         itemIdSeq = 1;
@@ -1781,7 +1804,11 @@
         updateGameHud();
         showScreen("game");
         lastFrameTime = performance.now();
-        animationFrameId = window.requestAnimationFrame(gameLoop);
+        const run = state;
+        const frame = now => {
+          if (state === run) gameLoop(now, frame);
+        };
+        animationFrameId = window.requestAnimationFrame(frame);
       }
 
       function stopGameLoop() {
@@ -1804,21 +1831,48 @@
         return Math.max(0, TOTAL_ITEMS - state.processed);
       }
 
-      function gameLoop(now) {
+      function gameLoop(now, frame) {
         if (state.status !== "game" || gameEnding) return;
 
-        const dt = Math.min(0.05, Math.max(0, (now - lastFrameTime) / 1000));
+        if (!state.playableReached && (document.hidden || pageSuspended)) {
+          lastFrameTime = null;
+          animationFrameId = window.requestAnimationFrame(frame);
+          return;
+        }
+        const dt = Math.min(0.05, Math.max(0, (now - (lastFrameTime ?? now)) / 1000));
         lastFrameTime = now;
 
         maybeSpeedUp();
-        spawnAvailableItems();
+        if (state.playableReached || !activeItems.length) spawnAvailableItems();
         moveItems(dt);
         checkMissedItems();
         updateGameHud();
 
         if (!gameEnding) {
-          animationFrameId = window.requestAnimationFrame(gameLoop);
+          animationFrameId = window.requestAnimationFrame(frame);
+          if (!state.playableReached && hasPlayableTarget()) {
+            state.playableReached = true;
+            // Keep the game clock separate: the handoff belongs to the first hittable frame.
+            if (currentPlay?.playId) playStartHandoff.record(currentPlay.playId, Date.now());
+          }
         }
+      }
+
+      function hasPlayableTarget() {
+        const field = el.gameField.getBoundingClientRect();
+        const view = window.visualViewport;
+        const left = view?.offsetLeft ?? 0, top = view?.offsetTop ?? 0;
+        const right = left + (view?.width ?? window.innerWidth);
+        const bottom = top + (view?.height ?? window.innerHeight);
+        return activeItems.some(({ node, processed, dragging }) => {
+          if (processed || dragging) return false;
+          const box = node.getBoundingClientRect();
+          const x = (box.left + box.right) / 2, y = (box.top + box.bottom) / 2;
+          return box.right > box.left && box.bottom > box.top &&
+            x >= Math.max(left, field.left) && x < Math.min(right, field.right) &&
+            y >= Math.max(top, field.top) && y < Math.min(bottom, field.bottom) &&
+            document.elementFromPoint(x, y) === node;
+        });
       }
 
       function maybeSpeedUp() {
@@ -1922,11 +1976,16 @@
         const { rect } = getFieldMetrics();
         const bottomLimit = rect.height + 44;
         const missed = activeItems.filter((item) => !item.processed && !item.dragging && item.y > bottomLimit);
-        missed.forEach((item) => processItem(item, "miss", null));
+        // A fully covered first wave is not a missed attempt. Keep its items and order.
+        missed.forEach((item) => {
+          if (state.playableReached) return processItem(item, "miss", null);
+          item.y = SPAWN_MARGIN_Y;
+          placeItemNode(item);
+        });
       }
 
       function beginDrag(event, item) {
-        if (state.status !== "game" || gameEnding || item.processed) return;
+        if (state.status !== "game" || !state.playableReached || gameEnding || item.processed) return;
         if (dragItem && dragItem !== item) return;
         C.sound("select");
         event.preventDefault();
@@ -2647,6 +2706,8 @@
       }
 
       function finishToHome() {
+        countdown?.pause();
+        countdown = null;
         stopGameLoop();
         dismissShareFallback();
         rankingRequestId += 1;
@@ -2689,7 +2750,19 @@
           if (event.target.closest("#soundButton, #volumeInput")) return;
           C.unlockAudio();
         }, { capture: true, passive: true });
-        document.addEventListener("visibilitychange", () => { if (document.hidden) C.silence(); });
+        document.addEventListener("visibilitychange", () => {
+          if (document.hidden) {
+            if (!state.playableReached) lastFrameTime = null;
+            countdown?.pause(); C.silence();
+          }
+          else countdown?.resume();
+        });
+        window.addEventListener("pagehide", () => {
+          pageSuspended = true;
+          if (!state.playableReached) lastFrameTime = null;
+          countdown?.pause();
+        });
+        window.addEventListener("pageshow", () => { pageSuspended = false; countdown?.resume(); });
         el.closeRulesButton.addEventListener("click", closeRules);
         el.rulesModal.addEventListener("click", (event) => {
           if (event.target === el.rulesModal) closeRules();

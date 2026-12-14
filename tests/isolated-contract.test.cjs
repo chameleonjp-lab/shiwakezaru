@@ -146,3 +146,167 @@ async function main() {
   console.log('PASS: isolated locale/storage/name/submission/ranking/X closures; no game IIFE or network executed');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
+
+// Drive the actual countdown and frame callbacks. Geometry and hit testing are simulated.
+for (const width of [320, 402]) {
+  let now = 0, seq = 0, frames = 0;
+  const callbacks = new Map(), events = {}, starts = [], noop = () => {};
+  const listen = (k, fn) => { events[k] = fn; };
+  const schedule = (fn, delay, repeat=false) => { callbacks.set(++seq, { fn, delay, repeat }); return seq; };
+  const cancel = key => callbacks.delete(key);
+  const nodes = [];
+  const side = width === 320 ? 44 : 50;
+  let covered = true, raf, uuid = 0;
+  const field = {left:0,top:80,right:width,bottom:480,width,height:400};
+  const d = {hidden:false,addEventListener:listen,
+    createElement:()=>({dataset:{},style:{},classList:{add:noop,remove:noop},setAttribute:noop,
+      addEventListener(k,fn){if(k==='pointerdown'){this.bound=k;this.press=fn}},removeEventListener:noop,
+      getBoundingClientRect(){
+        const x=parseFloat(this.style.left), y=field.top+parseFloat(this.style.top);
+        return {left:x-side/2,right:x+side/2,top:y-side/2,bottom:y+side/2};
+      }}),
+    elementFromPoint(x,y){
+      if(covered||y<field.top||y>=field.bottom)return null;
+      return nodes.find(n=>{
+        const b=n.getBoundingClientRect();
+        return n.bound==='pointerdown'&&x>=b.left&&x<b.right&&y>=b.top&&y<b.bottom;
+      });
+    }
+  };
+  const x = {
+    document:d, window:{addEventListener:listen, setTimeout:schedule, clearTimeout:cancel, setInterval:(fn,delay)=>schedule(fn,delay,true), clearInterval:cancel,
+      innerWidth:width,innerHeight:600,
+      requestAnimationFrame:fn=>{raf=fn;return ++frames}, cancelAnimationFrame:()=>{raf=null}, crypto:{randomUUID:()=>String(++uuid)}},
+    C:{sound:noop,unlockAudio:noop,silence:noop}, t:k=>k, performance:{now:()=>now}, Date:{now:()=>now},
+    el:{homeNameInput:{value:'Sort'},countdownNumber:{},gameField:{
+      getBoundingClientRect:()=>field,appendChild:n=>nodes.push(n)}},
+    screens:Object.fromEntries(['home','game','countdown'].map(k=>[k,{classList:{add:()=>{x.screen=k},remove:noop}}])),
+    playStartHandoff:{record:(id,time)=>starts.push([id,time,x.screen])},
+    persistHomeName:noop,updatePlayerNameViews:noop,updateBestScoreText:noop,dismissShareFallback:noop,
+    makeZoneAssignments:()=>({}),applyZoneAssignments:noop,makeSequence:()=>Array(99).fill('🐵'),shuffle:a=>a,
+    processItem:()=>assert.fail('a target reached miss processing before first input'),
+    clearGameFieldItems:()=>{nodes.length=0},updateGameHud:noop,maybeSpeedUp:noop
+  };
+  const take=(a,b)=>inline[0].slice(inline[0].indexOf(a),inline[0].indexOf(b,inline[0].indexOf(a)));
+  vm.runInNewContext([
+    take('let state = createInitialState()', 'function createInitialState()'),
+    take('const TOTAL_ITEMS =', 'const BEST_KEY ='),
+    take('function gameLoop(', 'function maybeSpeedUp('),
+    take('function getFieldMetrics(', 'function onPointerMove('),
+    selected('cleanupDragListeners'), 'function onPointerMove(){} function onPointerUp(){} function onPointerCancel(){}',
+    'globalThis.gameClock=()=>state.startedAt;',
+    ...['createInitialState','showScreen','requestGameStart','normalizePlayerName','startCountdown','startGame','stopGameLoop','finishToHome'].map(selected),
+    take('document.addEventListener("visibilitychange"', 'el.closeRulesButton.addEventListener')
+  ].join('\n'),x);
+  const hide=h=>{ d.hidden=h; events.visibilitychange(); };
+  function step(ms, mark) {
+    assert.equal(callbacks.size,1);
+    const [key,item]=[...callbacks][0];
+    assert.equal(item.delay,ms);
+    now+=ms; if(!item.repeat) callbacks.delete(key); item.fn();
+    assert.equal(x.el.countdownNumber.textContent,mark);
+  }
+  x.requestGameStart();x.requestGameStart();
+  step(700,'2');now+=250;
+  const old=[...callbacks.values()][0];
+  hide(true);now+=30000;old.fn();
+  assert.equal(x.el.countdownNumber.textContent,'2','hidden callback advanced a mark');
+  assert.equal(callbacks.size,0);assert.equal(frames,0);
+  hide(false);hide(false);old.fn();
+  step(450,'1');step(700,'go');
+  const go=[...callbacks.values()][0];
+  now+=100;events.pagehide();hide(true);now+=1000;
+  hide(false);go.fn();assert.equal(callbacks.size,0);
+  events.pageshow();events.pageshow();hide(false);go.fn();
+  assert.deepEqual(starts,[]);assert.equal(x.screen,'countdown');
+  step(600,'go');go.fn();hide(false);
+  assert.deepEqual(starts,[],'booking a frame is not a start');assert.equal(frames,1);
+  const stalled=raf;
+  x.finishToHome();stalled(now);assert.equal(raf,null);assert.deepEqual(starts,[]);
+  x.requestGameStart();step(700,'2');step(700,'1');step(700,'go');step(700,'go');
+  const tick=ms=>{now+=ms;raf(now)};
+  const clock=x.gameClock();
+  assert.equal(clock,now);assert.equal(nodes.length,0);
+  covered=false;
+  hide(true);
+  for(let n=0;n<600;n++)tick(50);
+  assert.equal(nodes.length,0,'background RAF must not spawn a single target');
+  assert.deepEqual(starts,[]);
+  hide(false);tick(50);
+  assert.equal(nodes.length,3);
+  assert.equal(parseFloat(nodes[0].style.top),-36,'no catch-up after a hidden interval');
+  const owner=raf;
+  stalled(now+50);
+  assert.equal(raf,owner,'a prior run cannot schedule another frame');
+  assert.equal(parseFloat(nodes[0].style.top),-36);
+  tick(50);
+  assert.ok(nodes.every(n=>n.getBoundingClientRect().bottom<field.top));
+  assert.deepEqual(starts,[],'all three targets still clipped');
+  tick(50);tick(50);assert.deepEqual(starts,[],'10.8px is not enough at either size');
+  const positions=()=>nodes.map(n=>n.style.top);
+  const frozen=positions();
+  events.pagehide();
+  for(let n=0;n<600;n++)tick(50);
+  assert.deepEqual(positions(),frozen,'pagehide alone freezes the approach');
+  hide(true);events.pageshow();tick(50);
+  assert.deepEqual(positions(),frozen,'pageshow is not visibility');
+  hide(false);now+=30000;tick(16);assert.deepEqual(positions(),frozen);
+  covered=true;tick(50);
+  assert.ok(nodes.every(n=>n.getBoundingClientRect().bottom>field.top));
+  assert.deepEqual(starts,[],'covered targets cannot receive a tap');
+  const press=(beforeStart=false)=>{
+    const b=nodes[0].getBoundingClientRect();
+    const clientX=(b.left+b.right)/2, clientY=(Math.max(field.top,b.top)+b.bottom)/2;
+    assert.equal(d.elementFromPoint(clientX,clientY),nodes[0]);
+    if(!beforeStart) assert.ok(clientY>=x.window.visualViewport.offsetTop);
+    nodes[0].press({pointerId:1,clientX,clientY,preventDefault:noop,stopPropagation:noop});
+  };
+  covered=false;tick(16);
+  assert.deepEqual(starts,[],'a sliver of the frame is not a readable instruction');
+  press(true);assert.equal(vm.runInNewContext('dragItem',x),null);
+  covered=true;
+  for(let i=0;i<2500;i++)tick(50);
+  assert.equal(nodes.length,3,'only the first wave waits under the cover');
+  assert.deepEqual(starts,[]);
+  covered=false;
+  x.window.visualViewport={offsetTop:0,offsetLeft:0,width:60,height:440};
+  for(let i=0;i<160;i++)tick(50);
+  assert.deepEqual(starts,[],'zoomed beyond every lane');
+  x.window.visualViewport={offsetTop:300,offsetLeft:0,width,height:250};
+  let reachedY;
+  for(let i=0;i<160&&!starts.length;i++){
+    tick(50);
+    if(starts.length) reachedY=field.top+parseFloat(nodes[0].style.top);
+  }
+  assert.ok(reachedY>=300&&reachedY<field.bottom,'outside the visible viewport is not playable');
+  assert.deepEqual(starts,[['2',now,'game']]);
+  tick(16);hide(true);hide(false);tick(16);
+  assert.equal(starts.length,1);assert.equal(x.gameClock(),clock);
+  press();assert.equal(vm.runInNewContext('dragItem?.pointerId',x),1);
+  delete x.window.visualViewport;
+  x.finishToHome();x.requestGameStart();
+  const stale=[...callbacks.values()][0];
+  x.finishToHome();x.requestGameStart();stale.fn();go.fn();
+  assert.equal(x.el.countdownNumber.textContent,'3');
+  step(700,'2');step(700,'1');step(700,'go');
+  const late=[...callbacks.values()][0];
+  d.hidden=true;callbacks.clear();late.fn();assert.equal(starts.length,1);
+  hide(false);late.fn();step(700,'go');
+  assert.equal(starts.length,1);
+  tick(50);tick(50);tick(50);
+  tick(15); // y=-24.12px: only the 50px target has entered the field.
+  assert.equal(starts.length,1,'even the larger tile has not shown its center yet');
+  for(let i=0;i<10&&!starts[1];i++)tick(50);
+  assert.deepEqual(starts[1],['3',now,'game']);
+  x.finishToHome();
+  x.window.crypto.randomUUID=()=>{throw Error('unavailable')};
+  x.requestGameStart();step(700,'2');step(700,'1');step(700,'go');step(700,'go');
+  for(let n=0;n<13;n++)tick(50);
+  assert.equal(nodes.length,3);
+  assert.equal(vm.runInNewContext('currentPlay.eligible && currentPlay.playId === null && submission.play === currentPlay',x),true);
+  const reached=positions();
+  hide(true);tick(50);
+  assert.notDeepEqual(positions(),reached,'post-play movement must not require a UUID');
+  assert.equal(starts.length,2,'do not invent a receipt if UUID creation failed');
+  console.log('PASS: hidden marks, throttled frames, stale owner, replay, UUID denial',width);
+}
